@@ -94,42 +94,29 @@ fi
 window_info="$("$AEROSPACE_BIN" list-windows --focused --format '%{window-id}|%{app-bundle-id}' 2>/dev/null || true)"
 IFS='|' read -r focused_window_id focused_app_id <<<"$window_info"
 
+# Never fall back to another window from the focused app. Zoom has multiple
+# windows (for example, the meeting and the main/console window), and moving an
+# arbitrary app window makes the shortcut act on the wrong one when AeroSpace
+# temporarily cannot resolve the focused window.
+if [[ -z "$focused_window_id" ]]; then
+  exit 0
+fi
+
 if [[ -z "$focused_app_id" ]]; then
   focused_app_id="$(osascript -e 'tell application "System Events" to get bundle identifier of first process whose frontmost is true' 2>/dev/null || true)"
 fi
 
-candidate_ids=""
-if [[ -n "$focused_window_id" ]]; then
-  candidate_ids+="${focused_window_id}"$'\n'
-fi
-if [[ -n "$focused_app_id" ]]; then
-  candidate_ids+="$("$AEROSPACE_BIN" list-windows --monitor all --app-bundle-id "$focused_app_id" --format '%{window-id}|%{monitor-id}' 2>/dev/null \
-    | awk -F '|' -v monitor_id="$focused_monitor_id" '$2 == monitor_id { print $1 }')"$'\n'
-fi
-
-if [[ -z "${candidate_ids//$'\n'/}" ]]; then
-  exit 0
-fi
-
 moved_window_id=""
-while IFS= read -r candidate_id; do
-  if [[ -z "$candidate_id" ]]; then
-    continue
-  fi
-  if "$AEROSPACE_BIN" move-node-to-workspace --focus-follows-window --window-id "$candidate_id" "$target_visible_workspace" 2>/dev/null; then
-    for _ in 1 2 3; do
-      moved_monitor_id="$(window_monitor_id_any "$candidate_id" || true)"
-      if [[ "$moved_monitor_id" == "$target_monitor_id" ]]; then
-        moved_window_id="$candidate_id"
-        break
-      fi
-      /bin/sleep 0.05
-    done
-    if [[ -n "$moved_window_id" ]]; then
+if "$AEROSPACE_BIN" move-node-to-workspace --focus-follows-window --window-id "$focused_window_id" "$target_visible_workspace" 2>/dev/null; then
+  for _ in 1 2 3; do
+    moved_monitor_id="$(window_monitor_id_any "$focused_window_id" || true)"
+    if [[ "$moved_monitor_id" == "$target_monitor_id" ]]; then
+      moved_window_id="$focused_window_id"
       break
     fi
-  fi
-done < <(printf '%s' "$candidate_ids" | awk 'NF && !seen[$0]++')
+    /bin/sleep 0.05
+  done
+fi
 
 if [[ -z "$moved_window_id" ]]; then
   exit 0
