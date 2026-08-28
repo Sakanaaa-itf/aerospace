@@ -24,6 +24,7 @@ if.app-id = 'com.microsoft.VSCode'
 run = 'move-node-to-workspace 2'
 
 # Lightroom Classic → workspace 3
+# Adobe apps spawn many child windows and dialogs, so avoid app-wide layout forcing.
 [[on-window-detected]]
 if.app-id = 'com.adobe.LightroomClassicCC7'
 run = 'move-node-to-workspace 3'
