@@ -9,6 +9,7 @@ config-version = 2
 # Available commands : https://nikitabobko.github.io/AeroSpace/commands
 after-startup-command = [
     'exec-and-forget ~/.config/aerospace/scripts/restore-windows-on-monitor-detach.sh --watch',
+    'exec-and-forget ~/.config/aerospace/scripts/focus-visible-window.sh',
 ]
 
 # Start AeroSpace at login
@@ -46,10 +47,10 @@ on-focused-monitor-changed = [
 # Also see: https://nikitabobko.github.io/AeroSpace/goodies#disable-hide-app
 automatically-unhide-macos-hidden-apps = true
 
-# Keep AeroSpace's focused window in sync with the window under the pointer.
-# This avoids stale focus for multi-window apps such as Zoom without requiring
-# an extra click before moving the intended window to another monitor.
-focus-follows-mouse.enabled = true
+# The built-in implementation ignores macOS window stacking order, so a covered
+# floating window can steal focus. focus-visible-window.sh preserves the same
+# behavior while selecting only the visually topmost window under the pointer.
+focus-follows-mouse.enabled = false
 
 # List of workspaces that should stay alive even when they contain no windows,
 # even when they are invisible.

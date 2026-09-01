@@ -13,6 +13,8 @@
 ├── build-config.sh              # 設定ビルドスクリプト
 ├── scripts/
 │   ├── move-window-to-next-monitor-or-main-workspace.sh
+│   ├── focus-visible-window.sh
+│   ├── focus-visible-window.m
 │   └── restore-windows-on-monitor-detach.sh
 └── README.md                    # このファイル
 ```
@@ -76,6 +78,12 @@
 - `aerospace.toml.base` と `aerospace.toml.local` を結合
 - `aerospace.toml` を生成
 - AeroSpaceが起動中の場合は自動的に再読み込み
+
+### マウス位置に応じたフォーカス
+
+`focus-visible-window.sh` は AeroSpace 起動時に小さなネイティブヘルパーを一時ディレクトリへビルドし、常駐させます。
+macOS のウィンドウ重なり順を使うため、設定画面などの固定サイズウィンドウと全画面サイズのウィンドウが重なっていても、カーソル位置で実際に見えている最前面のウィンドウだけがフォーカスされます。
+AeroSpace 標準の `focus-follows-mouse` は重なり順を考慮しないため無効化しています。
 
 ### サブモニタ取り外し時の自動復帰
 
