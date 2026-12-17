@@ -85,6 +85,27 @@
 macOS のウィンドウ重なり順を使うため、設定画面などの固定サイズウィンドウと全画面サイズのウィンドウが重なっていても、カーソル位置で実際に見えている最前面のウィンドウだけがフォーカスされます。
 AeroSpace 標準の `focus-follows-mouse` は重なり順を考慮しないため無効化しています。
 
+VS Code から 1Password の確認画面が開くと、ヘルパーは直前のウィンドウを記憶します。
+確認画面が閉じた直後に、同じワークスペースの別の VS Code ウィンドウが選ばれた場合だけ、ヘルパーが一度だけ元のウィンドウに戻します。
+ユーザーが別のウィンドウをクリックした場合や AeroSpace のショートカットを使った場合、ヘルパーは復帰を取り消します。
+ヘルパーは許可とキャンセルを区別しません。
+
+ヘルパーの変更は次のコマンドで反映できます。
+AeroSpace の設定再読み込みだけでは、起動済みのヘルパーは更新されません。
+
+```bash
+~/.config/aerospace/scripts/focus-visible-window.sh --restart
+```
+
+フォーカス復帰のテストはリポジトリのルートで実行できます。
+テストはウィンドウの切り替えを模擬します。
+
+```bash
+test_dir="$(mktemp -d)"
+xcrun clang -fobjc-arc -framework AppKit -framework ApplicationServices -framework CoreGraphics \
+  tests/focus-visible-window.m -o "$test_dir/test-focus" && "$test_dir/test-focus"
+```
+
 ### サブモニタ取り外し時の自動復帰
 
 この設定では、サブモニタ運用用のワークスペースとして `workspace 10` を使います。
