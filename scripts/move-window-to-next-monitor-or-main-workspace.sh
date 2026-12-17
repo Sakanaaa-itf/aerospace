@@ -16,6 +16,8 @@ fi
 
 LOCAL_CONFIG_FILE="${HOME}/.config/aerospace/aerospace.toml.local"
 BASE_CONFIG_FILE="${HOME}/.config/aerospace/aerospace.toml.base"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VISIBLE_WINDOW_HELPER="${SCRIPT_DIR}/focus-visible-window.sh"
 
 lookup_app_workspace_in_file() {
   local config_file="$1"
@@ -65,13 +67,40 @@ window_monitor_id_any() {
     | awk -F '|' -v id="$candidate_id" '$1 == id { print $2; exit }'
 }
 
-focused_monitor_info="$("$AEROSPACE_BIN" list-monitors --focused --format '%{monitor-id}|%{monitor-is-main}' 2>/dev/null || true)"
-if [[ -z "$focused_monitor_info" ]]; then
+focused_window_id=""
+if [[ -x "$VISIBLE_WINDOW_HELPER" ]]; then
+  focused_window_id="$("$VISIBLE_WINDOW_HELPER" --print-target 2>/dev/null || true)"
+fi
+
+window_info=""
+if [[ -n "$focused_window_id" ]]; then
+  window_info="$(
+    "$AEROSPACE_BIN" list-windows --monitor all \
+      --format '%{window-id}|%{app-bundle-id}|%{monitor-id}' 2>/dev/null \
+      | awk -F '|' -v id="$focused_window_id" '$1 == id { print; exit }'
+  )"
+fi
+if [[ -z "$window_info" ]]; then
+  window_info="$(
+    "$AEROSPACE_BIN" list-windows --focused \
+      --format '%{window-id}|%{app-bundle-id}|%{monitor-id}' 2>/dev/null || true
+  )"
+fi
+IFS='|' read -r focused_window_id focused_app_id focused_monitor_id <<<"$window_info"
+
+# Resolve the source monitor from the selected window itself. AeroSpace's
+# globally focused monitor can briefly lag behind the visible pointer focus.
+focused_monitor_is_main="$(
+  "$AEROSPACE_BIN" list-monitors \
+    --format '%{monitor-id}|%{monitor-is-main}' 2>/dev/null \
+    | awk -F '|' -v id="$focused_monitor_id" '$1 == id { print $2; exit }'
+)"
+if [[ -z "$focused_window_id" || -z "$focused_monitor_id" || -z "$focused_monitor_is_main" ]]; then
   exit 0
 fi
-IFS='|' read -r focused_monitor_id focused_monitor_is_main <<<"$focused_monitor_info"
-if [[ -z "$focused_monitor_id" ]]; then
-  exit 0
+
+if [[ -z "$focused_app_id" ]]; then
+  focused_app_id="$(osascript -e 'tell application "System Events" to get bundle identifier of first process whose frontmost is true' 2>/dev/null || true)"
 fi
 
 target_monitor_id=""
@@ -91,19 +120,12 @@ if [[ -z "$target_visible_workspace" ]]; then
   exit 0
 fi
 
-window_info="$("$AEROSPACE_BIN" list-windows --focused --format '%{window-id}|%{app-bundle-id}' 2>/dev/null || true)"
-IFS='|' read -r focused_window_id focused_app_id <<<"$window_info"
-
 # Never fall back to another window from the focused app. Zoom has multiple
 # windows (for example, the meeting and the main/console window), and moving an
 # arbitrary app window makes the shortcut act on the wrong one when AeroSpace
 # temporarily cannot resolve the focused window.
 if [[ -z "$focused_window_id" ]]; then
   exit 0
-fi
-
-if [[ -z "$focused_app_id" ]]; then
-  focused_app_id="$(osascript -e 'tell application "System Events" to get bundle identifier of first process whose frontmost is true' 2>/dev/null || true)"
 fi
 
 moved_window_id=""

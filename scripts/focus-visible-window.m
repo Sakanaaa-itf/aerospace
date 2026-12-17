@@ -23,6 +23,15 @@ static CGRect visibleWindowBounds(NSDictionary *windowInfo) {
     return frame;
 }
 
+static BOOL intersectsAnyWindow(CGRect bounds, NSArray<NSValue *> *windowBounds) {
+    for (NSValue *candidate in windowBounds) {
+        if (CGRectIntersectsRect(bounds, candidate.rectValue)) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static id accessibilityAttribute(AXUIElementRef element, CFStringRef attribute) {
     CFTypeRef value = NULL;
     AXUIElementCopyAttributeValue(element, attribute, &value);
@@ -83,6 +92,7 @@ static NSNumber *windowOwnerPid(CGWindowID windowId) {
 @property(nonatomic, strong, nullable) NSTimer *dialogTimer;
 @property(nonatomic, copy) NSSet<NSNumber *> *checkedWindowIds;
 @property(nonatomic, copy) NSSet<NSNumber *> *deferredWindowIds;
+@property(nonatomic, copy) NSSet<NSNumber *> *visibleDialogIds;
 @property(nonatomic, strong, nullable) NSNumber *previousFocusedWindowId;
 @property(nonatomic, strong, nullable) NSNumber *passwordOriginId;
 @property(nonatomic, strong) NSMutableSet<NSNumber *> *passwordPromptIds;
@@ -95,6 +105,8 @@ static NSNumber *windowOwnerPid(CGWindowID windowId) {
 - (instancetype)initWithAeroSpacePath:(NSString *)aerospacePath;
 - (void)start;
 - (nullable NSNumber *)visibleWindowIdUnderPointer;
+- (nullable NSNumber *)frontmostManagedWindowIdOnScreenNamed:(NSString *)screenName;
+- (BOOL)raiseWindowWithId:(CGWindowID)windowId;
 
 @end
 
@@ -128,6 +140,7 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
         _managedWindowIds = [NSMutableSet set];
         _checkedWindowIds = [NSSet set];
         _deferredWindowIds = [NSSet set];
+        _visibleDialogIds = [NSSet set];
         _passwordPromptIds = [NSMutableSet set];
         _subscriptionBuffer = [NSMutableString string];
     }
@@ -174,6 +187,64 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
 - (nullable NSNumber *)visibleWindowIdUnderPointer {
     [self refreshWindowState];
     return [self topVisibleManagedWindowIdAt:[self currentMouseLocation]];
+}
+
+- (nullable NSNumber *)frontmostManagedWindowIdOnScreenNamed:(NSString *)screenName {
+    [self refreshWindowState];
+
+    NSScreen *targetScreen = nil;
+    for (NSScreen *screen in NSScreen.screens) {
+        if ([screen.localizedName isEqualToString:screenName]) {
+            targetScreen = screen;
+            break;
+        }
+    }
+    if (targetScreen == nil) {
+        return nil;
+    }
+
+    NSRect frame = targetScreen.frame;
+    CGFloat mainDisplayHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+    CGRect screenBounds = CGRectMake(
+        frame.origin.x,
+        mainDisplayHeight - NSMaxY(frame),
+        frame.size.width,
+        frame.size.height
+    );
+
+    for (NSDictionary *windowInfo in onScreenWindows()) {
+        NSNumber *windowId = windowInfo[(NSString *)kCGWindowNumber];
+        if (windowId == nil || ![self.managedWindowIds containsObject:windowId]) {
+            continue;
+        }
+
+        CGRect bounds = visibleWindowBounds(windowInfo);
+        if (CGRectIsEmpty(bounds)) {
+            continue;
+        }
+
+        CGPoint center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+        if (CGRectContainsPoint(screenBounds, center)) {
+            return windowId;
+        }
+    }
+
+    return nil;
+}
+
+- (BOOL)raiseWindowWithId:(CGWindowID)windowId {
+    NSNumber *ownerPid = windowOwnerPid(windowId);
+    if (ownerPid == nil) {
+        return NO;
+    }
+
+    AXUIElementRef window = copyAccessibilityWindow(windowId, ownerPid.intValue, 0);
+    if (window == NULL) {
+        return NO;
+    }
+    BOOL raised = AXUIElementPerformAction(window, kAXRaiseAction) == kAXErrorSuccess;
+    CFRelease(window);
+    return raised;
 }
 
 - (NSString *)bundleIdForWindow:(NSNumber *)windowId {
@@ -308,6 +379,8 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
 
     NSMutableSet<NSNumber *> *checkedWindowIds = [NSMutableSet set];
     NSMutableSet<NSNumber *> *deferredWindowIds = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *dialogIds = [NSMutableSet set];
+    NSMutableArray<NSValue *> *foregroundWindowBounds = [NSMutableArray array];
     for (NSDictionary *windowInfo in windowList) {
         NSNumber *windowId = windowInfo[(NSString *)kCGWindowNumber];
         NSNumber *ownerPid = windowInfo[(NSString *)kCGWindowOwnerPID];
@@ -320,26 +393,38 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
         }
 
         BOOL checked = [self.checkedWindowIds containsObject:windowId];
+        BOOL isDialog = [self.visibleDialogIds containsObject:windowId];
         if (trusted && !checked) {
             AXUIElementRef window = copyAccessibilityWindow(windowId.unsignedIntValue, ownerPid.intValue, 0.1);
             // WindowServer may report the window before the owner exposes its AX element.
             checked = window != NULL || [self.deferredWindowIds containsObject:windowId];
             if (window != NULL) {
-                BOOL isDialog = isConfirmationDialog(window);
+                isDialog = isConfirmationDialog(window);
                 NSRunningApplication *owner = [NSRunningApplication
                     runningApplicationWithProcessIdentifier:ownerPid.intValue];
                 if (isDialog && canShowPasswordPrompt(owner.bundleIdentifier) &&
                     [accessibilityAttribute(window, kAXTitleAttribute) isEqual:@"1Password"]) {
                     [self notePasswordPrompt:windowId bundleId:owner.bundleIdentifier knownPrompt:YES];
                 }
+                if (isDialog && intersectsAnyWindow(bounds, foregroundWindowBounds) &&
+                    AXUIElementPerformAction(window, kAXRaiseAction) == kAXErrorSuccess) {
+                    [owner activateWithOptions:0];
+                }
                 CFRelease(window);
             }
         }
 
         [checked ? checkedWindowIds : deferredWindowIds addObject:windowId];
+        if (isDialog) {
+            [dialogIds addObject:windowId];
+        }
+        if ([windowInfo[(NSString *)kCGWindowLayer] intValue] == kCGNormalWindowLevel) {
+            [foregroundWindowBounds addObject:[NSValue valueWithRect:bounds]];
+        }
     }
     self.checkedWindowIds = checkedWindowIds;
     self.deferredWindowIds = deferredWindowIds;
+    self.visibleDialogIds = dialogIds;
     if (self.passwordOriginId != nil) {
         [self checkPasswordPromptVisibility:[checkedWindowIds setByAddingObjectsFromSet:deferredWindowIds]];
     }
@@ -384,6 +469,7 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
 }
 
 - (nullable NSNumber *)topVisibleManagedWindowIdAt:(CGPoint)location {
+    NSMutableArray<NSValue *> *foregroundDialogBounds = [NSMutableArray array];
     for (NSDictionary *windowInfo in onScreenWindows()) {
         NSNumber *windowId = windowInfo[(NSString *)kCGWindowNumber];
         CGRect bounds = visibleWindowBounds(windowInfo);
@@ -392,10 +478,15 @@ static BOOL acquireSingletonLock(NSString *lockFilePath, BOOL waitForExit) {
         }
 
         if (CGRectContainsPoint(bounds, location)) {
-            if (![self.managedWindowIds containsObject:windowId]) {
+            if (![self.managedWindowIds containsObject:windowId] ||
+                intersectsAnyWindow(bounds, foregroundDialogBounds)) {
                 return nil;
             }
             return windowId;
+        }
+
+        if ([self.visibleDialogIds containsObject:windowId]) {
+            [foregroundDialogBounds addObject:[NSValue valueWithRect:bounds]];
         }
     }
 
@@ -586,6 +677,20 @@ int main(int argc, const char *argv[]) {
                 printf("%u\n", windowId.unsignedIntValue);
             }
             return 0;
+        }
+
+        if (argc >= 4 && strcmp(argv[2], "--print-frontmost-on-screen") == 0) {
+            NSString *screenName = [NSString stringWithUTF8String:argv[3]];
+            NSNumber *windowId = [controller frontmostManagedWindowIdOnScreenNamed:screenName];
+            if (windowId != nil) {
+                printf("%u\n", windowId.unsignedIntValue);
+            }
+            return 0;
+        }
+
+        if (argc >= 4 && strcmp(argv[2], "--raise-window") == 0) {
+            CGWindowID windowId = (CGWindowID)strtoul(argv[3], NULL, 10);
+            return windowId > 0 && [controller raiseWindowWithId:windowId] ? 0 : 1;
         }
 
         if (argc < 4 || strcmp(argv[2], "--lock-file") != 0) {

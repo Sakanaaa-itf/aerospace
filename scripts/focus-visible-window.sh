@@ -71,6 +71,14 @@ case "${1:-}" in
   --print-target)
     exec "$BINARY_FILE" "$AEROSPACE_BIN" --print-target
     ;;
+  --print-frontmost-on-screen)
+    [[ -n "${2:-}" ]] || exit 0
+    exec "$BINARY_FILE" "$AEROSPACE_BIN" --print-frontmost-on-screen "$2"
+    ;;
+  --raise-window)
+    [[ -n "${2:-}" ]] || exit 0
+    exec "$BINARY_FILE" "$AEROSPACE_BIN" --raise-window "$2"
+    ;;
 esac
 
 exec "$BINARY_FILE" "$AEROSPACE_BIN" --lock-file "$LOCK_FILE" >>"$LOG_FILE" 2>&1

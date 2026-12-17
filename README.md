@@ -15,6 +15,7 @@
 │   ├── move-window-to-next-monitor-or-main-workspace.sh
 │   ├── focus-visible-window.sh
 │   ├── focus-visible-window.m
+│   ├── switch-workspace-preserve-other-monitors.sh
 │   └── restore-windows-on-monitor-detach.sh
 └── README.md                    # このファイル
 ```
@@ -85,6 +86,10 @@
 macOS のウィンドウ重なり順を使うため、設定画面などの固定サイズウィンドウと全画面サイズのウィンドウが重なっていても、カーソル位置で実際に見えている最前面のウィンドウだけがフォーカスされます。
 AeroSpace 標準の `focus-follows-mouse` は重なり順を考慮しないため無効化しています。
 
+macOSのアクセシビリティAPIで確認ダイアログと判別できるウィンドウが別のウィンドウの後ろに表示された場合、ヘルパーは一度だけ前面へ出します。
+ダイアログが手前にある間は、それを覆うウィンドウへのマウス追従フォーカスを止めます。
+この処理にはヘルパーのアクセシビリティ権限が必要です。
+
 VS Code から 1Password の確認画面が開くと、ヘルパーは直前のウィンドウを記憶します。
 確認画面が閉じた直後に、同じワークスペースの別の VS Code ウィンドウが選ばれた場合だけ、ヘルパーが一度だけ元のウィンドウに戻します。
 ユーザーが別のウィンドウをクリックした場合や AeroSpace のショートカットを使った場合、ヘルパーは復帰を取り消します。
@@ -105,6 +110,11 @@ test_dir="$(mktemp -d)"
 xcrun clang -fobjc-arc -framework AppKit -framework ApplicationServices -framework CoreGraphics \
   tests/focus-visible-window.m -o "$test_dir/test-focus" && "$test_dir/test-focus"
 ```
+
+### 非フォーカスモニタの表示を保持したworkspace切り替え
+
+`opt+1`〜`opt+9` は、切り替え対象ではないモニタで最前面のウィンドウを記憶してからworkspaceを切り替えます。
+切り替えによるアプリのアクティブ化で別モニタの同一アプリウィンドウが前面へ出ても、元のウィンドウだけをフォーカスを奪わず前面へ戻します。
 
 ### サブモニタ取り外し時の自動復帰
 
